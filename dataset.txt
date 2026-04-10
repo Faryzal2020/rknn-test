@@ -1,0 +1,6 @@
+./calibration_images/img_0.jpg
+./calibration_images/img_2.jpg
+./calibration_images/img_3.jpg
+./calibration_images/img_6.jpg
+./calibration_images/img_4.jpg
+./calibration_images/img_5.jpg
