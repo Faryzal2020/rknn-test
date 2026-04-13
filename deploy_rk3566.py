@@ -1,6 +1,8 @@
 import cv2
 import numpy as np
 from rknnlite.api import RKNNLite
+from flask import Flask, Response
+import threading
 import time
 
 # Configuration
@@ -9,14 +11,27 @@ CLASS_PERSON = 0  # Person class index in COCO
 CONF_THRESHOLD = 0.25
 IMG_SIZE = (640, 640)
 
+app = Flask(__name__)
+# Global variable to hold the latest frame for MJPEG streaming
+current_frame = None
+frame_lock = threading.Lock()
+
 def draw_detections(image, detections):
     """Draw boxes and labels on the image."""
     count = 0
     max_conf = 0
     top_classes = []
     
+    # Check shape to avoid unpacking errors
+    if not hasattr(detections, '__len__'):
+        return image, 0
+
     for det in detections:
-        x1, y1, x2, y2, conf, cls = det
+        # Prevent ValueError if det format is not exactly 6 elements
+        if len(det) < 6:
+            continue
+            
+        x1, y1, x2, y2, conf, cls = det[:6]
         
         # Debugging info
         if conf > max_conf:
@@ -40,7 +55,8 @@ def draw_detections(image, detections):
     print(f"\rMax Conf: {max_conf:.4f} | Detected Classes: {top_classes} | People: {count}", end="")
     return image, count
 
-def main():
+def inference_loop():
+    global current_frame
     # Initialize RKNN Lite
     rknn_lite = RKNNLite()
 
@@ -61,15 +77,24 @@ def main():
     # Open Webcam
     cap = cv2.VideoCapture(0)  # /dev/video0
     if not cap.isOpened():
-        print("Cannot open camera")
-        return
+        print("Cannot open camera /dev/video0. Trying fallback dummy frame.")
+        # Fallback for headless testing
+        fallback_active = True
+    else:
+        fallback_active = False
 
     print("Starting inference loop...")
     try:
         while True:
-            ret, frame = cap.read()
-            if not ret:
-                break
+            if fallback_active:
+                # Generate a dummy noise frame if no camera is available
+                frame = np.random.randint(0, 256, (480, 640, 3), dtype=np.uint8)
+                time.sleep(0.1)
+            else:
+                ret, frame = cap.read()
+                if not ret:
+                    time.sleep(0.1)
+                    continue
 
             # Pre-processing
             img = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -80,27 +105,54 @@ def main():
             outputs = rknn_lite.inference(inputs=[img])
             
             # Post-processing
-            # YOLOv10 output: (1, 300, 6) -> [x1, y1, x2, y2, score, class]
-            detections = outputs[0][0] # First batch, all 300 detections
+            if outputs and len(outputs) > 0 and len(outputs[0]) > 0:
+                detections = outputs[0][0] # First batch
+            else:
+                detections = []
             
             # Draw and Count
             processed_frame, people_count = draw_detections(frame, detections)
             
-            # Display Count
+            # Display Count on video feed
             cv2.putText(processed_frame, f'Total People: {people_count}', (20, 50),
                         cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
             
-            # Show output (if running in a desktop environment on the board)
-            # Otherwise, just print to console
-            # cv2.imshow('People Counting', processed_frame)
-            print(f"\rPeople visible: {people_count}", end="")
+            # Encode frame to JPEG format for MJPEG stream
+            _, buffer = cv2.imencode('.jpg', processed_frame)
+            with frame_lock:
+                current_frame = buffer.tobytes()
 
-            if cv2.waitKey(1) & 0xFF == ord('q'):
-                break
+    except Exception as e:
+        print(f"\nInference error: {e}")
     finally:
-        cap.release()
-        cv2.destroyAllWindows()
+        if not fallback_active:
+            cap.release()
         rknn_lite.release()
 
+@app.route('/')
+def index():
+    return "RKNN People Counting Stream: <a href='/video_feed'>View Feed</a>"
+
+def gen_frames():
+    while True:
+        with frame_lock:
+            frame = current_frame
+        if frame is not None:
+            yield (b'--frame\r\n'
+                   b'Content-Type: image/jpeg\r\n\r\n' + frame + b'\r\n')
+        else:
+            time.sleep(0.1)
+
+@app.route('/video_feed')
+def video_feed():
+    return Response(gen_frames(),
+                    mimetype='multipart/x-mixed-replace; boundary=frame')
+
 if __name__ == '__main__':
-    main()
+    # Start inference thread
+    t = threading.Thread(target=inference_loop, daemon=True)
+    t.start()
+    
+    # Start Flask app
+    print("\nStarting Flask server. View stream at http://0.0.0.0:5000")
+    app.run(host='0.0.0.0', port=5000, debug=False, threaded=True)

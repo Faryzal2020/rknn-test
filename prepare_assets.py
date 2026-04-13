@@ -22,33 +22,32 @@ def download_weights():
 
 def fetch_calibration_images():
     """Download a subset of COCO-like images for calibration."""
-    print("Fetching calibration images (people class)...")
-    # We'll use a curated set of sample images or download a few from a public URL
-    # For a robust calibration, we ideally want ~100 images.
-    # Here we use a few sample people images from COCO directly via URLs for demo.
+    print("Fetching calibration images (using coco128 dataset)...")
+    from ultralytics.utils.downloads import download
+    import zipfile
+    import shutil
     
-    # List of some COCO person image URLs
-    urls = [
-        "https://ultralytics.com/images/bus.jpg",
-        "https://ultralytics.com/images/zipper.jpg", # Not people, but good for variety
-        # Adding more specific people URLs
-        "http://images.cocodataset.org/val2017/000000000139.jpg",
-        "http://images.cocodataset.org/val2017/000000000632.jpg",
-        "http://images.cocodataset.org/val2017/000000000785.jpg",
-        "http://images.cocodataset.org/val2017/000000000872.jpg",
-        "http://images.cocodataset.org/val2017/000000000885.jpg",
-    ]
+    # Download coco128 dataset which contains 128 images
+    download("https://ultralytics.com/assets/coco128.zip", dir=".")
     
-    for i, url in enumerate(urls):
-        try:
-            response = requests.get(url, timeout=10)
-            if response.status_code == 200:
-                filename = f"calibration_images/img_{i}.jpg"
-                with open(filename, 'wb') as f:
-                    f.write(response.content)
-                print(f"  Downloaded {filename}")
-        except Exception as e:
-            print(f"  Failed to download {url}: {e}")
+    if os.path.exists("coco128.zip"):
+        with zipfile.ZipFile("coco128.zip", 'r') as zip_ref:
+            zip_ref.extractall(".")
+            
+    source_dir = "coco128/images/train2017"
+    if os.path.exists(source_dir):
+        images = list(Path(source_dir).glob("*.jpg"))
+        # Copy up to 64 images for robust calibration
+        for i, img_path in enumerate(images[:64]):
+            dest = f"calibration_images/img_{i}.jpg"
+            shutil.copy(img_path, dest)
+            print(f"  Copied {img_path.name} to {dest}")
+            
+    # Cleanup
+    if os.path.exists("coco128"):
+        shutil.rmtree("coco128")
+    if os.path.exists("coco128.zip"):
+        os.remove("coco128.zip")
 
 def generate_dataset_txt():
     """Generate dataset.txt for RKNN quantization calibration."""

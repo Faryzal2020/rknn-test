@@ -12,7 +12,8 @@ def convert_onnx_to_rknn(onnx_model_path, target_platform='rk3566'):
         mean_values=[[0, 0, 0]],
         std_values=[[255, 255, 255]],
         target_platform=target_platform,
-        quantized_dtype='w8a8'
+        quantized_dtype='w8a8',
+        quantized_algorithm='mmse'
     )
     print('done')
 
